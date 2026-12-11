@@ -812,6 +812,8 @@ const state = {
   quizIndex: {},
   quizAnswers: {},
   quizScore: {},
+  quizOrder: {},
+  quizCompleted: {},
   study: false,
   search: ""
 };
@@ -864,6 +866,64 @@ function showToast(message) {
 
 function copyText(text) {
   navigator.clipboard.writeText(text).then(() => showToast("Command copied"));
+}
+
+function randomInt(maximum) {
+  if (window.crypto?.getRandomValues) {
+    const values = new Uint32Array(1);
+    window.crypto.getRandomValues(values);
+    return values[0] % maximum;
+  }
+  return Math.floor(Math.random() * maximum);
+}
+
+function shuffleQuizOptions(sheet, questionIndex) {
+  const question = sheet.quiz[questionIndex];
+  const options = question[1].map((text, originalIndex) => ({ text, originalIndex }));
+  const previousPosition = state.quizOrder[sheet.id]?.[questionIndex]?.correctPosition;
+  let correctPosition = -1;
+
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    for (let index = options.length - 1; index > 0; index -= 1) {
+      const swapIndex = randomInt(index + 1);
+      [options[index], options[swapIndex]] = [options[swapIndex], options[index]];
+    }
+    correctPosition = options.findIndex(option => option.originalIndex === question[2]);
+    if (correctPosition !== previousPosition && correctPosition !== question[2]) break;
+  }
+
+  if (correctPosition === previousPosition || correctPosition === question[2]) {
+    const correctOption = options.splice(correctPosition, 1)[0];
+    const fallbackPosition = (questionIndex + 1) % options.length;
+    options.splice(fallbackPosition, 0, correctOption);
+    correctPosition = fallbackPosition;
+  }
+
+  return {
+    options,
+    correctPosition,
+    previousPosition
+  };
+}
+
+function ensureQuizOrder(sheet) {
+  if (!state.quizOrder[sheet.id]) state.quizOrder[sheet.id] = [];
+  sheet.quiz.forEach((_, questionIndex) => {
+    if (!state.quizOrder[sheet.id][questionIndex]) {
+      state.quizOrder[sheet.id][questionIndex] = shuffleQuizOptions(sheet, questionIndex);
+    }
+  });
+  persistQuiz();
+}
+
+function persistQuiz() {
+  localStorage.setItem("devops-quiz", JSON.stringify({
+    version: 2,
+    answers: state.quizAnswers,
+    score: state.quizScore,
+    order: state.quizOrder,
+    completed: state.quizCompleted
+  }));
 }
 
 function renderNav() {
@@ -934,6 +994,7 @@ function renderSheet(sheet) {
   const lesson = sheet.lessons.find(item => item.title === tab) || sheet.lessons[0];
   const lessonIndex = sheet.lessons.indexOf(lesson);
   const quizIndex = state.quizIndex[sheet.id] || 0;
+  ensureQuizOrder(sheet);
 
   app.innerHTML = `
     <header class="sheet-header" style="--accent:${sheet.accent};--tint:${sheet.tint}">
@@ -1063,6 +1124,10 @@ function renderQuiz(sheet, index) {
   const question = sheet.quiz[index];
   const answerKey = `${sheet.id}:${index}`;
   const selected = state.quizAnswers[answerKey];
+  const completed = state.quizCompleted[sheet.id];
+  if (completed) return renderQuizCompletion(sheet);
+  const quizOrder = state.quizOrder[sheet.id][index];
+  const correctOriginalIndex = question[2];
   return `
     <div class="quiz-card">
       <div class="quiz-progress">
@@ -1071,18 +1136,18 @@ function renderQuiz(sheet, index) {
       </div>
       <h3>${question[0]}</h3>
       <div class="answers-grid">
-        ${question[1].map((option, optionIndex) => {
+        ${quizOrder.options.map((option, optionIndex) => {
           let className = "";
           if (selected !== undefined) {
-            if (optionIndex === question[2]) className = "correct";
-            else if (optionIndex === selected) className = "wrong";
+            if (optionIndex === quizOrder.correctPosition) className = "correct";
+            else if (option.originalIndex === selected) className = "wrong";
           }
-          return `<button class="answer-option ${className}" data-option="${optionIndex}" ${selected !== undefined ? "disabled" : ""}><span>${String.fromCharCode(65 + optionIndex)}</span>${option}</button>`;
+          return `<button class="answer-option ${className}" data-original="${option.originalIndex}" ${selected !== undefined ? "disabled" : ""}><span>${String.fromCharCode(65 + optionIndex)}</span>${option.text}</button>`;
         }).join("")}
       </div>
       ${selected !== undefined ? `
-        <div class="explanation ${selected === question[2] ? "success" : "retry"}">
-          <strong>${selected === question[2] ? "Correct — well explained." : "Not quite — here is the reason."}</strong>
+        <div class="explanation ${selected === correctOriginalIndex ? "success" : "retry"}">
+          <strong>${selected === correctOriginalIndex ? "Correct — well explained." : "Not quite — here is the reason."}</strong>
           <p>${question[3]}</p>
         </div>
       ` : ""}
@@ -1094,17 +1159,47 @@ function renderQuiz(sheet, index) {
   `;
 }
 
+function getMotivation(score, total) {
+  const percentage = score / total;
+  if (percentage >= 0.9) return ["Outstanding!", "You understand the concepts deeply. Review any missed point once, then explain it aloud."];
+  if (percentage >= 0.8) return ["Excellent work!", "You have a strong foundation. A short review of the missed questions will make you exam-ready."];
+  if (percentage >= 0.7) return ["Good progress!", "You understand the main ideas. Revisit the explanations and try the quiz again."];
+  if (percentage >= 0.5) return ["You are building the right foundation.", "Do not rush: reread the lessons behind the missed answers, then retry the quiz."];
+  return ["Every mistake is a learning step.", "Go back to the lessons, understand the why, and try again. You can improve this score."];
+}
+
+function renderQuizCompletion(sheet) {
+  const score = state.quizScore[sheet.id] || 0;
+  const total = sheet.quiz.length;
+  const [title, message] = getMotivation(score, total);
+  const sheetIndex = sheets.findIndex(item => item.id === sheet.id);
+  const nextSheet = sheets[sheetIndex + 1];
+  return `
+    <div class="quiz-card quiz-complete">
+      <div class="completion-badge">${score}/${total}</div>
+      <span class="completion-label">Quiz complete</span>
+      <h3>${title}</h3>
+      <p>${message}</p>
+      <div class="completion-bar"><i style="width:${(score / total) * 100}%"></i></div>
+      <div class="quiz-actions completion-actions">
+        <button class="quiz-secondary" data-retry-quiz>Try again</button>
+        <button class="quiz-primary" data-next-sheet="${nextSheet?.id || "home"}">${nextSheet ? `Next sheet: TP${nextSheet.number} →` : "Back to overview →"}</button>
+      </div>
+    </div>
+  `;
+}
+
 function renderQuizEvents(sheet) {
-  document.querySelectorAll("[data-option]").forEach(button => {
+  document.querySelectorAll("[data-original]").forEach(button => {
     button.addEventListener("click", () => {
       const index = state.quizIndex[sheet.id] || 0;
       const answerKey = `${sheet.id}:${index}`;
       if (state.quizAnswers[answerKey] !== undefined) return;
-      const selected = Number(button.dataset.option);
+      const selected = Number(button.dataset.original);
       const correct = sheet.quiz[index][2];
       state.quizAnswers[answerKey] = selected;
       if (selected === correct) state.quizScore[sheet.id] = (state.quizScore[sheet.id] || 0) + 1;
-      localStorage.setItem("devops-quiz", JSON.stringify({ answers: state.quizAnswers, score: state.quizScore }));
+      persistQuiz();
       renderSheet(sheet);
     });
   });
@@ -1118,17 +1213,36 @@ function renderQuizEvents(sheet) {
       state.quizIndex[sheet.id] = index + 1;
       renderSheet(sheet);
     } else {
-      const score = state.quizScore[sheet.id] || 0;
-      showToast(`Quiz complete: ${score}/${sheet.quiz.length}`);
+      state.quizCompleted[sheet.id] = true;
+      persistQuiz();
+      renderSheet(sheet);
     }
+  });
+  document.querySelector("[data-retry-quiz]")?.addEventListener("click", () => {
+    sheet.quiz.forEach((_, questionIndex) => {
+      delete state.quizAnswers[`${sheet.id}:${questionIndex}`];
+    });
+    state.quizScore[sheet.id] = 0;
+    state.quizIndex[sheet.id] = 0;
+    state.quizCompleted[sheet.id] = false;
+    state.quizOrder[sheet.id] = sheet.quiz.map((_, questionIndex) => shuffleQuizOptions(sheet, questionIndex));
+    persistQuiz();
+    renderSheet(sheet);
+  });
+  document.querySelector("[data-next-sheet]")?.addEventListener("click", event => {
+    location.hash = event.currentTarget.dataset.nextSheet;
   });
 }
 
 function restoreQuiz() {
   try {
     const saved = JSON.parse(localStorage.getItem("devops-quiz") || "{}");
-    state.quizAnswers = saved.answers || {};
-    state.quizScore = saved.score || {};
+    if (saved.version === 2) {
+      state.quizAnswers = saved.answers || {};
+      state.quizScore = saved.score || {};
+      state.quizOrder = saved.order || {};
+      state.quizCompleted = saved.completed || {};
+    }
   } catch {}
 }
 
