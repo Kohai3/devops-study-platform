@@ -396,7 +396,21 @@ kbd { padding: 3px 7px; border: 1px solid #e1e6ee; border-radius: 6px; backgroun
   font-weight: 700;
 }
 .lesson-nav button:last-child { border-color: var(--accent); background: var(--accent); color: #fff; }
-.lesson-aside { position: sticky; top: 92px; display: grid; gap: 12px; }
+.lesson-aside {
+  position: fixed;
+  top: 88px;
+  right: max(24px, calc((100vw - var(--sidebar) - 1220px) / 2));
+  z-index: 12;
+  width: 290px;
+  max-height: calc(100vh - 108px);
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  overflow-y: auto;
+  padding: 0 2px 18px 0;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd3df transparent;
+}
 .aside-card { padding: 18px; border: 1px solid #dde4ed; border-radius: 17px; background: #fff; }
 .aside-label { display: block; margin-bottom: 9px; color: var(--accent); font-size: 9px; font-weight: 850; letter-spacing: .08em; text-transform: uppercase; }
 .aside-card p, .aside-card li { color: #626e80; font-size: 11px; }
@@ -549,7 +563,13 @@ kbd { padding: 3px 7px; border: 1px solid #e1e6ee; border-radius: 6px; backgroun
   .mobile-menu span { display: block; width: 18px; height: 2px; background: #526174; }
   .search-results { left: 22px; width: calc(100vw - 44px); }
   .learning-layout { grid-template-columns: 1fr; }
-  .lesson-aside { position: static; grid-template-columns: repeat(3,1fr); }
+  .lesson-aside {
+    position: static;
+    width: auto;
+    max-height: none;
+    overflow: visible;
+    grid-template-columns: repeat(3,1fr);
+  }
   .sheet-grid { grid-template-columns: repeat(2,1fr); }
 }
 
